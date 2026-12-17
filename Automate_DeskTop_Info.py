@@ -4,7 +4,10 @@ import shutil
 import subprocess
 
 import psutil
-
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import threading
+import webbrowser
 
 def get_windows_hardware():
     command = (
@@ -126,65 +129,87 @@ else:
 
         print(f"{name}: {connection}, approximately {size_text}")
 
-DISPLAY_HTML = """
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Computer and Display Information</title>
-  <style>
-    body { font: 16px Arial, sans-serif; margin: 2rem; color: #222; }
-    table { border-collapse: collapse; margin: 1rem 0 2rem; min-width: 320px; }
-    th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; }
-    th { background: #f2f2f2; }
-  </style>
-</head>
-<body>
-  <h1>Computer and Display Information</h1>
-  <main id="info">Loading information...</main>
-  <script>
-    fetch("/api/display")
-      .then(response => {
-        if (!response.ok) throw new Error("Could not load information");
-        return response.json();
-      })
-      .then(data => {
-        const main = document.getElementById("info");
+# ...existing code...
 
-        function addTable(title, rows) {
-          const heading = document.createElement("h2");
-          heading.textContent = title;
-          main.appendChild(heading);
+connection_names = {
+    0: "VGA",
+    4: "DVI",
+    5: "HDMI",
+    6: "LVDS",
+    10: "DisplayPort",
+    11: "Embedded DisplayPort",
+    15: "Miracast",
+}
 
-          const table = document.createElement("table");
-          for (const [label, value] of rows) {
-            const row = table.insertRow();
-            row.insertCell().textContent = label;
-            row.insertCell().textContent = value ?? "Unavailable";
-          }
-          main.appendChild(table);
-        }
+display_data = {
+    "Device type": classify_device(chassis_types),
+    "Manufacturer": hardware.get("Manufacturer", "Unknown"),
+    "Model": hardware.get("Model", "Unknown"),
+    "Computer name": platform.node(),
+    "Operating system": f"{platform.system()} {platform.release()}",
+    "CPU": platform.processor() or "Unknown",
+    "CPU cores": psutil.cpu_count(logical=False) or "Unknown",
+    "RAM": f"{psutil.virtual_memory().total / (1024**3):.1f} GB",
+    "C: drive total": f"{root_path.total / (1024**3):.1f} GB",
+    "C: drive free": f"{root_path.free / (1024**3):.1f} GB",
+    "Battery": f"{battery.percent:.0f}%" if battery else "Not detected",
+    "Displays": [],
+}
 
-        const {Displays, ...computer} = data;
-        addTable("Computer", Object.entries(computer));
+for number, monitor in enumerate(monitors, start=1):
+    width = monitor.get("WidthCm") or 0
+    height = monitor.get("HeightCm") or 0
+    size = ((width**2 + height**2) ** 0.5) / 2.54 if width and height else None
 
-        if (Displays.length) {
-          addTable("Displays", Displays.map((display, index) => [
-            `Monitor ${index + 1}`,
-            `${display.Name} — ${display.Connection}, ${display["Approximate size"]}`
-          ]));
-        } else {
-          addTable("Displays", [["Status", "No monitor information available"]]);
-        }
-      })
-      .catch(error => {
-        document.getElementById("info").textContent = error.message;
-      });
-  </script>
-</body>
-</html>
-"""
+    display_data["Displays"].append({
+        "Name": monitor.get("Name") or f"Monitor {number}",
+        "Connection": connection_names.get(
+            monitor.get("Connection"), "Unknown connection"
+        ),
+        "Approximate size": f"{size:.1f} inches" if size else "Unavailable",
+    })
+
+
+class DisplayHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/display":
+            file_path = Path(__file__).with_name("Display.html")
+            try:
+                content = file_path.read_bytes()
+            except OSError:
+                self.send_error(404, "Display.html not found")
+                return
+            content_type = "text/html; charset=utf-8"
+
+        elif self.path == "/api/display":
+            content = json.dumps(display_data).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+
+        else:
+            self.send_error(404, "Not found")
+            return
+
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def log_message(self, format, *args):
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 8000), DisplayHandler)
+url = "http://127.0.0.1:8000/display"
+threading.Timer(1, lambda: webbrowser.open(url, new=2)).start()
+
+print(f"\nDisplay information page: {url}")
+try:
+    server.serve_forever()
+except KeyboardInterrupt:
+    print("\nStopping server...")
+finally:
+    server.server_close()
 
 
 class DisplayHandler(BaseHTTPRequestHandler):
