@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Computer and Display Information</title>
+  <style>
+    body { font: 16px Arial, sans-serif; margin: 2rem; color: #222; }
+    table { border-collapse: collapse; margin: 1rem 0 2rem; min-width: 320px; }
+    th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; }
+    th { background: #f2f2f2; }
+  </style>
+</head>
+<body>
+  <h1>Computer and Display Information</h1>
+  <main id="info">Loading information...</main>
+  <script>
+    fetch("/api/display")
+      .then(response => {
+        if (!response.ok) throw new Error("Could not load information");
+        return response.json();
+      })
+      .then(data => {
+        const main = document.getElementById("info");
+
+        function addTable(title, rows) {
+          const heading = document.createElement("h2");
+          heading.textContent = title;
+          main.appendChild(heading);
+
+          const table = document.createElement("table");
+          for (const [label, value] of rows) {
+            const row = table.insertRow();
+            row.insertCell().textContent = label;
+            row.insertCell().textContent = value ?? "Unavailable";
+          }
+          main.appendChild(table);
+        }
+
+        const {Displays, ...computer} = data;
+        addTable("Computer", Object.entries(computer));
+
+        if (Displays.length) {
+          addTable("Displays", Displays.map((display, index) => [
+            `Monitor ${index + 1}`,
+            `${display.Name} — ${display.Connection}, ${display["Approximate size"]}`
+          ]));
+        } else {
+          addTable("Displays", [["Status", "No monitor information available"]]);
+        }
+      })
+      .catch(error => {
+        document.getElementById("info").textContent = error.message;
+      });
+  </script>
+</body>
+</html>
